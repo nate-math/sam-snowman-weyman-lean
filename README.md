@@ -5,6 +5,45 @@ Start with [the current status](notes/STATUS.md) and use the
 Read [the contributor guidance](AGENTS.md) for research practices.
 Use the project forum for strategy, collaboration, and the history of attempts.
 
+## Build the offline Lean ZIP
+
+Run on an internet-connected x86-64 Linux machine with Python 3.11 or newer,
+Git, curl and [Elan](https://github.com/leanprover/elan) on PATH. The project
+pins Lean and Mathlib to 4.36.0. Allow about 15 GB of temporary disk space
+on a fresh installation. This step does not require the Python experiment tools.
+
+```sh
+python3 tools/alignerr/package.py --plan
+python3 tools/alignerr/package.py
+(cd .alignerr && sha256sum -c sam-snowman-weyman-lean.zip.sha256)
+```
+
+The first command previews the inputs. The second downloads the references,
+prepares the Lean dependencies and tests the actual ZIP after extraction.
+Use **`.alignerr/sam-snowman-weyman-lean.zip`** after a successful run.
+A failed run leaves the previous verified ZIP in place. The builder never
+uploads anything. It uses Bubblewrap or unshare to disable networking for
+the test when supported and prints a warning if neither is available.
+
+- The ZIP contains the working copies of Git-tracked Lean sources under
+  `lean/`, the Lake configuration, an offline proof checker, dependency
+  sources, licenses and precompiled public modules. Stage new Lean files
+  with Git before packaging. The initial entry point contains no proofs.
+- The builder downloads [Homology of Littlewood complexes](https://arxiv.org/abs/1209.3509v2)
+  and [Stability patterns in representation theory](https://arxiv.org/abs/1302.5859v2)
+  and verifies both PDFs by SHA-256 before including them in `references/`.
+- The final ZIP may be at most 500,000,000 bytes. Files are stored directly.
+  Nested archives and directories named `.git`, `.lake`, `build` or
+  `node_modules` are rejected. The experiment runner and private notes
+  are left out.
+- Edit `IMPORTS` in [the builder](tools/alignerr/package.py) to change the
+  precompiled selection. Every preload is tested independently of which
+  modules the project already imports. A large selection may exceed the cap.
+
+On the offline desktop extract the ZIP and run `python3 offline.py check`.
+See [the bundled instructions](tools/alignerr/WORKSPACE.md) for editing
+and checking proofs without Lake.
+
 ## Local setup
 
 ```sh
