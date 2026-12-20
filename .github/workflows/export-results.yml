@@ -1,0 +1,47 @@
+name: Export experiment results
+run-name: Export ${{ inputs.run_id }} / ${{ inputs.file }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Research run ID
+        required: true
+        type: string
+      file:
+        description: Relative output path from the manifest, or manifest.json
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: [self-hosted, linux, math-research]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+      - run: uv sync --locked
+
+      - name: Retrieve and verify output
+        env:
+          RESEARCH_RUN_ID: ${{ inputs.run_id }}
+          OUTPUT_FILE: ${{ inputs.file }}
+          GARAGE_ENDPOINT: ${{ vars.GARAGE_ENDPOINT }}
+          GARAGE_BUCKET: ${{ vars.GARAGE_BUCKET }}
+          GARAGE_REGION: ${{ vars.GARAGE_REGION || 'garage' }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.GARAGE_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.GARAGE_SECRET_ACCESS_KEY }}
+        run: |
+          uv run --locked research fetch --file="$OUTPUT_FILE" --destination=artifacts/export -- "$RESEARCH_RUN_ID"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: export-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/export/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

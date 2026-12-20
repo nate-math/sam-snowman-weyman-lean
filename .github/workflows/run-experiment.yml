@@ -1,0 +1,68 @@
+name: Run experiment
+run-name: Experiment ${{ inputs.experiment }} from ${{ inputs.config }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      experiment:
+        description: Registered experiment name
+        required: true
+        default: squares
+        type: string
+      config:
+        description: TOML file under experiments/
+        required: true
+        default: experiments/squares.toml
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: [self-hosted, linux, math-research]
+    env:
+      RESEARCH_RUN_ID: gha-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+      - run: uv sync --locked
+
+      - name: Measure
+        env:
+          EXPERIMENT: ${{ inputs.experiment }}
+          CONFIG: ${{ inputs.config }}
+        run: |
+          config_path="$(realpath -- "$CONFIG")"
+          case "$config_path" in
+            "$GITHUB_WORKSPACE"/experiments/*.toml) ;;
+            *) echo "The config must be a TOML file under experiments/"; exit 1 ;;
+          esac
+          uv run --locked research run --config="$config_path" --run-id="$RESEARCH_RUN_ID" -- "$EXPERIMENT"
+
+      - name: Save run in Garage
+        if: ${{ !cancelled() }}
+        env:
+          GARAGE_ENDPOINT: ${{ vars.GARAGE_ENDPOINT }}
+          GARAGE_BUCKET: ${{ vars.GARAGE_BUCKET }}
+          GARAGE_REGION: ${{ vars.GARAGE_REGION || 'garage' }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.GARAGE_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.GARAGE_SECRET_ACCESS_KEY }}
+        run: |
+          if test -f "artifacts/runs/$RESEARCH_RUN_ID/manifest.json"; then
+            uv run --locked research publish "$RESEARCH_RUN_ID"
+            printf 'Research run ID: %s\n' "$RESEARCH_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload run manifest and preview
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: research-${{ env.RESEARCH_RUN_ID }}
+          path: |
+            artifacts/runs/${{ env.RESEARCH_RUN_ID }}/manifest.json
+            artifacts/runs/${{ env.RESEARCH_RUN_ID }}/preview/
+          if-no-files-found: ignore
+          retention-days: 14

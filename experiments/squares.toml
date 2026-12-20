@@ -1,0 +1,4 @@
+# The output CSV contains n and n_squared for every n in [start, stop).
+[parameters]
+start = 0
+stop = 100
