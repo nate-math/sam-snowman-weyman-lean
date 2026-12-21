@@ -53,51 +53,49 @@ def test_reference_cache_revalidates_files(tmp_path, monkeypatch):
         refs()
 
 
-def test_local_books_are_opt_in_and_byte_identical(tmp_path, monkeypatch):
-    scope = package["local_books"].__globals__
+@pytest.mark.parametrize("name", [
+    "references/books/algebra.pdf", "references/books/1209.3509v2.pdf",
+    "references/howe.pdf", "references/jpw-1981.pdf", "references/extra.txt",
+    "vendor/notes.PDF", "textbook.DjVu",
+])
+def test_zip_rejects_unlisted_references(name):
+    with pytest.raises(ValueError, match="Unexpected reference"):
+        package["check_name"](name)
+
+
+def test_zip_includes_only_pinned_arxiv_papers(tmp_path, monkeypatch):
+    scope = package["write_zip"].__globals__
     monkeypatch.setitem(scope, "WORK", tmp_path)
     monkeypatch.setitem(scope, "LEAN", tmp_path)
     monkeypatch.setitem(scope, "CONFIG", ())
-    monkeypatch.setitem(scope, "PAPERS", {})
     monkeypatch.setitem(scope, "vendor_files", lambda *_: ())
-    folder = tmp_path / "books"
-    folder.mkdir()
-    (folder / "Björner & Brenti.pdf").write_bytes(b"%PDF-1.4\nexample")
-    (folder / "Fulton Harris.djvu").write_bytes(b"AT&TFORM\x00\x00")
-    (folder / ".hidden.pdf").write_bytes(b"%PDF-private")
-    (folder / "other.zip").write_bytes(b"unrelated")
-    books = package["local_books"]()
-    assert [p.name for p in books] == ["Björner & Brenti.pdf", "Fulton Harris.djvu"]
+    books = tmp_path / "books"
+    books.mkdir()
+    (books / "algebra.pdf").write_bytes(b"%PDF-1.4")
+    (books / "representation.djvu").write_bytes(b"AT&TFORM")
+    cache = tmp_path / "references"
+    cache.mkdir()
+    (cache / "howe.pdf").write_bytes(b"%PDF-1.4")
+    (cache / "jpw-1981.pdf").write_bytes(b"%PDF-1.4")
+    ids = {"1209.3509v2", "1302.5859v2", "1101.5887v1", "1303.0546v3"}
+    expected = {f"references/{paper}.pdf" for paper in ids}
+    for paper in ids:
+        (cache / f"{paper}.pdf").write_bytes(b"%PDF-1.4")
     output = tmp_path / "test.zip"
-    args = (output, [], tmp_path, tmp_path, {}, set())
-    package["write_zip"](*args)
+    package["write_zip"](output, [], cache, tmp_path, {}, set())
     with ZipFile(output) as z:
-        assert not any("books/" in name for name in z.namelist())
-    package["write_zip"](*args, books=books)
-    with ZipFile(output) as z:
-        assert json.loads(z.read("bundle.json"))["books"] == [b.name for b in books]
-        hashes = json.loads(z.read("dependencies.json"))
-        for book in books:
-            path = f"references/books/{book.name}"
-            assert z.read(path) == book.read_bytes()
-            assert hashes[path] == package["digest"](book)
+        assert {n for n in z.namelist() if n.startswith("references/")} == expected
+        assert set(json.loads(z.read("dependencies.json"))) == expected
+        manifest = json.loads(z.read("bundle.json"))
+        assert "books" not in manifest
+        assert set(manifest["references"]) == {f"https://arxiv.org/pdf/{p}" for p in ids}
 
 
-def test_empty_symlink_and_mislabeled_books_rejected(tmp_path, monkeypatch):
-    books = package["local_books"]
-    monkeypatch.setitem(books.__globals__, "WORK", tmp_path)
-    folder = tmp_path / "books"
-    folder.mkdir()
-    with pytest.raises(ValueError, match="No PDF"):
-        books()
-    bad = folder / "book.pdf"
-    bad.symlink_to(__file__)
-    with pytest.raises(ValueError, match="regular"):
-        books()
-    bad.unlink()
-    bad.write_bytes(b"PK\x03\x04")
-    with pytest.raises(ValueError, match="format"):
-        books()
+def test_old_books_option_is_rejected(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["package.py", "--books"])
+    with pytest.raises(SystemExit) as exc:
+        package["main"]()
+    assert exc.value.code == 2
 
 
 def test_verify_uses_running_interpreter_despite_pyenv_shim(tmp_path, monkeypatch):

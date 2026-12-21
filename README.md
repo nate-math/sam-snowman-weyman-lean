@@ -29,9 +29,11 @@ the test when supported and prints a warning if neither is available.
   `lean/`, the Lake configuration, an offline proof checker, dependency
   sources, licenses and precompiled public modules. Stage new Lean files
   with Git before packaging. The initial entry point contains no proofs.
-- The builder downloads six [papers](tools/alignerr/WORKSPACE.md#references)
+- The builder downloads four [arXiv papers](tools/alignerr/WORKSPACE.md#references)
   to `.alignerr/references/`. It verifies SHA-256 hashes before including
   them in `references/` and reuses verified copies on subsequent builds.
+  The builder ignores local books and extra files in the reference cache.
+  Rebuild any older ZIP with the commands above before uploading it.
 - The final ZIP may be at most 500,000,000 bytes. Files are stored directly.
   Nested archives and directories named `.git`, `.lake`, `build` or
   `node_modules` are rejected. The experiment runner and private notes
@@ -45,24 +47,6 @@ the test when supported and prints a warning if neither is available.
 On the offline desktop extract the ZIP and run `python3 offline.py check`.
 See [the bundled instructions](tools/alignerr/WORKSPACE.md) for editing
 and checking proofs without Lake.
-
-### Optional local references
-
-Put just the PDF and DjVu files you want to share in `.alignerr/books/`.
-Git ignores this directory. The builder only includes these files when you
-pass `--books`. It lists the filenames and total input size in the preview.
-
-```sh
-mkdir -p .alignerr/books
-cp -- "$HOME"/Downloads/books1/*.pdf "$HOME"/Downloads/books1/*.djvu .alignerr/books/
-python3 tools/alignerr/package.py --books --plan
-python3 tools/alignerr/package.py --books
-```
-
-The files go into `references/books/` unchanged with their hashes in
-`dependencies.json`. Only visible files directly in the directory are
-included. A local copy of [Koike–Terada](https://doi.org/10.1016/0021-8693%2887%2990099-8)
-can go here too. Check the final size if you add further references.
 
 ## Local setup
 

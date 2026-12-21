@@ -27,18 +27,14 @@ the original project targets. It leaves edits to your sources intact.
 - [Quotients of representation rings](references/1101.5887v1.pdf),
   Hans Wenzl. See §1.4 for the orthogonal modification rule and Theorem 1.9
   for the specialization used at the end of the orthogonal proof.
-- [Perspectives on invariant theory](references/howe.pdf), Roger Howe.
-  Proposition 3.6.3 identifies the zeroth homology in the orthogonal case.
-- [Resolutions of determinantal varieties and tensor complexes](references/jpw-1981.pdf),
-  T. Józefiak, P. Pragacz and J. Weyman. See §3 for resolutions of the
-  symmetric and skew-symmetric determinantal rings.
 - [Littlewood complexes and analogues of determinantal varieties](references/1303.0546v3.pdf),
   Steven V Sam and Jerzy Weyman. Related applications of the complexes.
 
-If `bundle.json` lists any local books, look in `references/books/`.
-For the orthogonal case, start with Fulton–Harris §19.5 on representations,
-then Weyman §§4.1, 5.1 and 6.3 on Bott's algorithm, resolutions and symmetric
-matrices. For the modification rule, see also Koike–Terada §2.4 if available.
+For the orthogonal case, Sam–Snowden–Weyman cite Roger Howe, *Perspectives
+on invariant theory*, Proposition 3.6.3 for the zeroth homology, and
+T. Józefiak, P. Pragacz and J. Weyman,
+*Resolutions of determinantal varieties and tensor complexes*, §3 for
+determinantal resolutions. Neither work is bundled.
 
 ## Offline limits
 
