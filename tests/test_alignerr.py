@@ -3,6 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 import runpy
+import sys
 from zipfile import ZipFile
 
 import pytest
@@ -97,6 +98,24 @@ def test_empty_symlink_and_mislabeled_books_rejected(tmp_path, monkeypatch):
     bad.write_bytes(b"PK\x03\x04")
     with pytest.raises(ValueError, match="format"):
         books()
+
+
+def test_verify_uses_running_interpreter_despite_pyenv_shim(tmp_path, monkeypatch):
+    shim = tmp_path / "python3.12"
+    shim.write_text("#!/bin/sh\nexit 127\n")
+    shim.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    path = tmp_path / "test.zip"
+    with ZipFile(path, "w") as z:
+        z.writestr("lean/Research.lean", "module\n")
+        z.writestr("offline.py", (
+            "import sys\n"
+            "from pathlib import Path\n"
+            "Path(sys.argv[1] + '.txt').write_text(sys.executable)\n"
+        ))
+    package["verify"](path, tmp_path)
+    for step in ("check", "lean"):
+        assert (tmp_path / "workspace" / f"{step}.txt").read_text() == sys.executable
 
 
 def test_bad_zip_rejected_before_extraction(tmp_path):

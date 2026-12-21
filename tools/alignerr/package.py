@@ -241,7 +241,8 @@ def verify(path, temp):
     if probe.exists():
         raise ValueError(f"Reserved test path already in use: {probe}")
     probe.write_text("module\n" + "".join(f"import {m}\n" for m in IMPORTS))
-    python = shutil.which("python3.12") or sys.executable
+    # A pyenv shim on PATH can lose its selected version in the clean environment.
+    python = sys.executable
     env = dict(HOME=str(temp), PATH="/usr/bin:/bin", LANG="C.UTF-8")
     # A read-only bind of / alone leaves devices inaccessible to Lean.
     for prefix in (["bwrap", "--unshare-net", "--ro-bind", "/", "/", "--dev", "/dev",
