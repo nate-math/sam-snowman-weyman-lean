@@ -21,10 +21,20 @@ SKIP = {".git", ".lake", "node_modules", "build", "__pycache__", ".."}
 ARCHIVES = {".zip", ".whl", ".jar", ".tar", ".gz", ".tgz", ".bz2", ".xz",
             ".zst", ".lz4", ".ltar", ".7z", ".rar", ".a"}
 CONFIG = ("lean-toolchain", "lakefile.toml", "lake-manifest.json")
-# Use versioned arXiv PDFs so a new revision cannot silently change the project.
+# Local filename, HTTPS source and expected SHA-256. Pin arXiv revisions.
 PAPERS = {
-    "1209.3509v2": "fd57e5282afa0c1749feff06e75f44fbd60a18deb5974affd821275be7289ccd",
-    "1302.5859v2": "7d0bcd29e5dc64b304675d4e441d75e563df1bf285956a274f4497f70ffa8841",
+    "1209.3509v2.pdf": ("https://arxiv.org/pdf/1209.3509v2",
+                        "fd57e5282afa0c1749feff06e75f44fbd60a18deb5974affd821275be7289ccd"),
+    "1302.5859v2.pdf": ("https://arxiv.org/pdf/1302.5859v2",
+                        "7d0bcd29e5dc64b304675d4e441d75e563df1bf285956a274f4497f70ffa8841"),
+    "1101.5887v1.pdf": ("https://arxiv.org/pdf/1101.5887v1",
+                        "cdc5ff21e8d08bc0cbc645baddd0a2fb3de21a525d10063a604e79f51fef22ec"),
+    "1303.0546v3.pdf": ("https://arxiv.org/pdf/1303.0546v3",
+                        "f2668d86c30e9deabfe837fd5803bb17fead010865b472c8c8f8bea1418f9638"),
+    "jpw-1981.pdf": ("https://www.numdam.org/article/AST_1981__87-88__109_0.pdf",
+                     "92b7cad2f056c438dd25952d029640e4a3df6238a0cabc079bca61da8e34cd26"),
+    "howe.pdf": ("https://marcin-kotowski.github.io/research/howe.pdf",
+                 "884088a9e3afab5b0a857a41a338f891e96d9ee58c5dc2cba57996d42beddc71"),
 }
 # Keep the offline import selection separate from the user's Lean sources.
 IMPORTS = (
@@ -59,7 +69,7 @@ def check_name(name):
 def check_size(size):
     if size > LIMIT:
         raise ValueError(f"ZIP is {size:,} bytes, over the {LIMIT:,}-byte upload limit. "
-                         "Reduce IMPORTS and rebuild.")
+                         "Remove optional books or reduce IMPORTS and rebuild.")
 
 
 def tracked(folder):
@@ -70,11 +80,10 @@ def tracked(folder):
 def references():
     folder = WORK / "references"
     folder.mkdir(exist_ok=True)
-    for paper, expected in PAPERS.items():
-        path = folder / f"{paper}.pdf"
+    for paper, (url, expected) in PAPERS.items():
+        path = folder / paper
         if path.is_file() and digest(path) == expected:
             continue
-        url = f"https://arxiv.org/pdf/{paper}"
         print(f"Downloading {url}", flush=True)
         with tempfile.TemporaryDirectory(dir=folder) as temp:
             pdf = Path(temp) / path.name
@@ -85,6 +94,27 @@ def references():
                 raise ValueError(f"PDF or SHA-256 check failed for {url}")
             pdf.replace(path)
     return folder
+
+
+def local_books():
+    folder = WORK / "books"
+    if not folder.is_dir() or folder.resolve() != folder:
+        raise ValueError(f"Create a real directory for --books at {folder}")
+    books = []
+    for path in sorted(folder.iterdir()):
+        if path.name.startswith(".") or path.suffix.lower() not in {".pdf", ".djvu"}:
+            continue
+        check_name(f"references/books/{path.name}")
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"Expected a regular book file: {path}")
+        with path.open("rb") as f:
+            magic = b"%PDF-" if path.suffix.lower() == ".pdf" else b"AT&TFORM"
+            if f.read(len(magic)) != magic:
+                raise ValueError(f"Unexpected file format for {path}")
+        books.append(path)
+    if not books:
+        raise ValueError(f"No PDF or DjVu files found in {folder}")
+    return books
 
 
 def prepare(targets):
@@ -109,12 +139,22 @@ def prepare(targets):
     with tempfile.NamedTemporaryFile(mode="w", prefix="Bundle", suffix=".lean", dir=LEAN) as f:
         f.write("module\n" + "".join(f"import {m}\n" for m in IMPORTS))
         f.flush()
-        for name in [Path(f.name).name, *targets]:
+        files = [Path(f.name).name, *targets]
+        for name in files:
             setup = json.loads(run("lake", "setup-file", name, capture=True))
             for obj, _ in setup["importArts"].values():
                 path = (LEAN / obj[0]).resolve()
                 if path.is_relative_to(LEAN / ".lake/packages"):
                     modules.add(path)
+        # Keep all the IR for the imported modules. Dropping IR wholesale
+        # breaks the Lean interpreter even when the public interface exists.
+        names = run("lake", "env", "lean", "--run", TOOLS / "Imports.lean", *files,
+                    capture=True).splitlines()
+        core = toolchain / "lib/lean"
+        for name in names:
+            obj = core / (name.replace(".", "/") + ".olean")
+            if obj.is_file():
+                modules.add(obj)
     if (LEAN / "lake-manifest.json").read_bytes() != manifest:
         raise ValueError("Lake changed the lockfile. Review the dependency revisions and rerun.")
     for name, rev in packages.items():
@@ -144,7 +184,7 @@ def vendor_files(toolchain, packages, modules):
 
     # Flatten module names: preserve names like Lake.Build.Trace without
     # introducing a Build directory that the desktop upload filter would drop.
-    for obj in [*sorted(core.rglob("*.olean")), *sorted(modules)]:
+    for obj in sorted(modules):
         if obj.is_relative_to(core):
             lib = core
         else:
@@ -156,7 +196,7 @@ def vendor_files(toolchain, packages, modules):
                 yield "vendor/modules/" + ".".join(part.relative_to(lib).parts), part
 
 
-def write_zip(path, targets, papers, toolchain, packages, modules):
+def write_zip(path, targets, papers, toolchain, packages, modules, *, books=()):
     dependencies = {}
     with ZipFile(path, "w", compression=ZIP_DEFLATED, compresslevel=8) as z:
         def add(name, src, *, dependency=False):
@@ -174,12 +214,15 @@ def write_zip(path, targets, papers, toolchain, packages, modules):
         add("offline.py", TOOLS / "offline.py")
         add("README.md", TOOLS / "WORKSPACE.md")
         for paper in PAPERS:
-            add(f"references/{paper}.pdf", papers / f"{paper}.pdf", dependency=True)
+            add(f"references/{paper}", papers / paper, dependency=True)
+        for book in books:
+            add(f"references/books/{book.name}", book, dependency=True)
         print(f"Packing Lean and {len(modules):,} dependency modules...", flush=True)
         for name, src in vendor_files(toolchain, packages, modules):
             add(name, src, dependency=True)
         info = dict(targets=targets, imports=IMPORTS, packages=packages,
-                    references=[f"https://arxiv.org/pdf/{paper}" for paper in PAPERS])
+                    references=[url for url, _ in PAPERS.values()],
+                    books=[book.name for book in books])
         z.writestr("bundle.json", json.dumps(info, indent=2) + "\n")
         z.writestr("dependencies.json", json.dumps(dependencies, sort_keys=True) + "\n")
 
@@ -220,12 +263,18 @@ def verify(path, temp):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plan", action="store_true", help="show the inputs without downloading")
+    parser.add_argument("--books", action="store_true",
+                        help="include local PDF and DjVu files from .alignerr/books/")
     args = parser.parse_args()
     targets = [name for name in tracked(LEAN) if name.endswith(".lean")]
     if "Research.lean" not in targets:
         sys.exit("Expected a tracked lean/Research.lean")
     print("Lean sources:", *targets)
-    print("References:", *(f"https://arxiv.org/pdf/{key}" for key in PAPERS), sep="\n  ")
+    print("References:", *(url for url, _ in PAPERS.values()), sep="\n  ")
+    books = local_books() if args.books else []
+    if books:
+        size = sum(book.stat().st_size for book in books)
+        print(f"Local books ({len(books)}, {size:,} bytes):", *(b.name for b in books), sep="\n  ")
     print("Output:", OUTPUT, f"(maximum {LIMIT:,} bytes)", flush=True)
     if args.plan:
         print("Mathlib preloads:", *IMPORTS, sep="\n  ")
@@ -240,7 +289,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=WORK) as td:
         temp = Path(td)
         candidate = temp / "candidate.zip"
-        write_zip(candidate, targets, papers, *inputs)
+        write_zip(candidate, targets, papers, *inputs, books=books)
         verify(candidate, temp)
         checksum = digest(candidate)
         candidate.replace(OUTPUT)
